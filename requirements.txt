@@ -1,0 +1,16 @@
+# For GPU support, install PyTorch with CUDA 12.8:
+#   pip install torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128
+torch==2.10.0
+torchvision==0.25.0
+benchopt @ git+https://github.com/benchopt/benchopt.git@49138ce0144efcc1c38a8fd3ea4f308f3e3d2dcb
+deepinv==0.4.0
+pytorch-lightning==2.6.1
+numpy==2.4.3
+pandas==3.0.3
+matplotlib==3.10.8
+seaborn==0.13.2
+Pillow==12.1.1
+pytest
+# For the analysis notebooks (reading parquet results + Jupyter kernel).
+pyarrow==24.0.0
+ipykernel

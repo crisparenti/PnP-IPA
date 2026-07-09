@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+venv/
+.venv/
+env/
+.env
+.ipynb_checkpoints/
+.DS_Store
+
+# Benchopt (applies to both benchmark folders)
+__cache__/
+outputs/
+
+# Generated experiment artifacts
+reconstructions/
+ckpts/
