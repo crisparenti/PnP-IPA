@@ -54,7 +54,7 @@ class HuraultProxDenoiser(nn.Module):
         x = x.float().requires_grad_(True)
         N = self.net(x, sigma)
         JN = torch.autograd.grad(
-            outputs=N, inputs=x, grad_outputs=x - N, 
+            outputs=N, inputs=x, grad_outputs=x - N,
             create_graph=True, only_inputs=True
         )[0]
         Dg = x - N - JN
@@ -63,7 +63,7 @@ class HuraultProxDenoiser(nn.Module):
     def forward(self, x, sigma, return_net_val=False, **kwargs):
         sigma_val = sigma.item() if isinstance(sigma, torch.Tensor) else float(sigma)
         with torch.enable_grad():
-            x_local = x.clone().detach() 
+            x_local = x.clone().detach()
             Dg, N = self.calculate_grad(x_local, sigma_val)
             x_hat = x_local - Dg
         if not torch.is_grad_enabled():
@@ -71,9 +71,9 @@ class HuraultProxDenoiser(nn.Module):
             N = N.detach()
             Dg = Dg.detach()
         if return_net_val:
-            return x_hat, N  
+            return x_hat, N
         return x_hat
-    
+
 
 
 # Relaxed proximal denoiser (over-relaxation factor gamma_relax).

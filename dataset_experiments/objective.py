@@ -1,8 +1,6 @@
-# Benchopt objective for PnP deblurring on the CBSD10 dataset.
-# Receives the degraded problem (A, y) and ground truth from the dataset and
-# scores each solver iterate by relative change (stopping metric) and PSNR.
-# The selected experiment "config" (noise type + level) is forwarded to the
-# solvers.
+# Benchopt objective for the PnP dataset experiments.
+# Scores each solver iterate by relative change (stopping metric), PSNR and SSIM;
+# extra diagnostics returned by a solver are stored as additional columns.
 from benchopt import BaseObjective, safe_import_context
 
 with safe_import_context() as import_ctx:
@@ -11,17 +9,19 @@ with safe_import_context() as import_ctx:
 
 
 class Objective(BaseObjective):
-    name = "PnP-IPA Deblurring Benchmark"
+    name = "PnP-IPA Restoration Benchmark"
     min_benchopt_version = "1.5"
 
-    def set_data(self, A, y, x_true, noise_value, noise_type, config):
+    def set_data(self, A, y, x_true, x_init, noise_value, noise_type, config):
         self.A = A
         self.y = y
         self.x_true = x_true
+        self.x_init = x_init
         self.noise_value = noise_value
         self.noise_type = noise_type
         self.config = config
         self.psnr_metric = dinv.metric.PSNR(max_pixel=1.0)
+        self.ssim_metric = dinv.metric.SSIM(max_pixel=1.0)
 
     def get_objective(self):
         self.iter_count = 1
@@ -33,7 +33,7 @@ class Objective(BaseObjective):
             torch.cuda.empty_cache()
 
         return dict(
-            A=self.A, y=self.y,
+            A=self.A, y=self.y, x_init=self.x_init,
             noise_value=self.noise_value, noise_type=self.noise_type,
             config=self.config,
         )
@@ -42,38 +42,20 @@ class Objective(BaseObjective):
         """Dummy empty result used by Benchopt for initialization."""
         return dict(x=torch.zeros_like(self.x_true), x_prev=None)
 
-    def evaluate_result(self, x, x_prev=None,
-                        alpha_k=None, ls_iters=None, inner_iters=None,
-                        sum_inner_iters=None, sum_inner_iters_sq=None,
-                        sum_ls_iters=None, sum_ls_iters_sq=None,
-                        n_outer=None):
+    def evaluate_result(self, x, x_prev=None, **diagnostics):
         if x_prev is None:
             dist = 1.0  # avoid inf, which breaks log-scale plots
         else:
             dist = (torch.norm(x - x_prev) / (torch.norm(x_prev) + 1e-8)).item()
 
-        psnr = self.psnr_metric(x, self.x_true).item()
+        with torch.no_grad():
+            psnr = self.psnr_metric(x, self.x_true).item()
+            ssim = self.ssim_metric(x, self.x_true).item()
 
-        print(f"Iter: {self.iter_count:3d} | PSNR: {psnr:.2f} dB | Dist: {dist:.2e}", flush=True)
+        print(f"Iter: {self.iter_count:3d} | PSNR: {psnr:.2f} dB | SSIM: {ssim:.4f} "
+              f"| Dist: {dist:.2e}", flush=True)
         self.iter_count += 1
 
-
-        result = dict(value=dist, psnr=psnr)
-        if alpha_k is not None:
-            result["alpha_k"] = float(alpha_k)
-        if ls_iters is not None:
-            result["ls_iters"] = int(ls_iters)
-        if inner_iters is not None:
-            result["inner_iters"] = int(inner_iters)
-        if sum_inner_iters is not None:
-            result["sum_inner_iters"] = int(sum_inner_iters)
-        if sum_inner_iters_sq is not None:
-            result["sum_inner_iters_sq"] = int(sum_inner_iters_sq)
-        if sum_ls_iters is not None:
-            result["sum_ls_iters"] = int(sum_ls_iters)
-        if sum_ls_iters_sq is not None:
-            result["sum_ls_iters_sq"] = int(sum_ls_iters_sq)
-        if n_outer is not None:
-            result["n_outer"] = int(n_outer)
-
+        result = dict(value=dist, psnr=psnr, ssim=ssim)
+        result.update({k: v for k, v in diagnostics.items() if v is not None})
         return result

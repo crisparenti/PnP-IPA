@@ -1,5 +1,6 @@
 # DPIR solver (Deep Plug-and-Play Image Restoration, HQS with a DRUNet denoiser).
 # Gaussian-noise method only: it is skipped for the Cauchy config.
+# Super-resolution: schedule of the original code (cszn/DPIR, main_dpir_sisr.py).
 from pathlib import Path
 from benchopt import BaseSolver, safe_import_context
 
@@ -10,20 +11,35 @@ with safe_import_context() as import_ctx:
     import deepinv as dinv
     from deepinv.optim.dpir import get_DPIR_params
     from benchmark_utils.configs import get_config
+    from benchmark_utils.overrides import OverridableSolverMixin
 
 
-class Solver(BaseSolver):
+def get_DPIR_SR_params(noise_level_img, sf, device="cpu"):
+    """SR counterpart of deepinv's get_DPIR_params (same output convention)."""
+    max_iter = 24
+    s1 = 49.0 / 255.0
+    s2 = max(sf / 255.0, noise_level_img)
+    sigma_denoiser = torch.logspace(
+        torch.log10(torch.tensor(s1)), torch.log10(torch.tensor(s2)),
+        steps=max_iter, dtype=torch.float32, device=device,
+    )
+    stepsize = (sigma_denoiser / max(0.255 / 255.0, noise_level_img)) ** 2 / 0.23
+    return sigma_denoiser, stepsize, max_iter
+
+
+class Solver(OverridableSolverMixin, BaseSolver):
     name = "DPIR"
     sampling_strategy = "callback"
 
-    def skip(self, A, y, noise_value, noise_type, config):
+    def skip(self, A, y, x_init, noise_value, noise_type, config):
         if self.name not in get_config(config)["solvers"]:
             return True, f"{self.name} not used in config '{config}'"
         return False, None
 
-    def set_objective(self, A, y, noise_value, noise_type, config):
+    def set_objective(self, A, y, x_init, noise_value, noise_type, config):
         self.physics = A
         self.y = y
+        self.x_init = x_init
         self.noise_value = noise_value
         self.noise_type = noise_type
         self.config = config
@@ -33,10 +49,15 @@ class Solver(BaseSolver):
         self.denoiser.eval()
 
     def run(self, callback):
-        self.x = self.physics.A_adjoint(self.y)
+        self.converged = False
+        self.x = self.x_init.clone()
         self.x_prev = None
 
-        sigmas, stepsizes, max_iter = get_DPIR_params(self.noise_value, device=self.device)
+        if get_config(self.config)["task"] == "sr":
+            sigmas, stepsizes, max_iter = get_DPIR_SR_params(
+                self.noise_value, self.physics.factor, device=self.device)
+        else:
+            sigmas, stepsizes, max_iter = get_DPIR_params(self.noise_value, device=self.device)
         data_fidelity = dinv.optim.data_fidelity.L2()
         tol = 1e-4
         it = 0
@@ -44,6 +65,7 @@ class Solver(BaseSolver):
         with torch.no_grad():
             while callback():
                 if it >= max_iter:
+                    self.converged = True
                     break
 
                 self.x_prev = self.x.clone()
@@ -56,8 +78,13 @@ class Solver(BaseSolver):
                 self.x = self.denoiser(z, sig)
 
                 if torch.norm(self.x - self.x_prev) / (torch.norm(self.x_prev) + 1e-8) < tol:
+                    self.converged = True
                     break
                 it += 1
+
+        # One more call, so that benchopt records the final iterate.
+        if self.converged:
+            callback()
 
     def get_result(self):
         x = getattr(self, 'x', self.y)
@@ -65,5 +92,6 @@ class Solver(BaseSolver):
         return dict(
             x=x.detach().clone() if x is not None else None,
             x_prev=x_prev.detach().clone() if x_prev is not None else None,
+            converged=int(getattr(self, 'converged', False)),
         )
 

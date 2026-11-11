@@ -1,6 +1,6 @@
 # GS-GD-Backtracking solver (Gradient-Step denoiser + gradient descent with an
 # Armijo backtracking line search on F = data-fidelity + lambda * regularizer).
-# Cauchy-noise method only: it is skipped for the Gaussian configs. 
+# Cauchy-noise method only: it is skipped for the Gaussian configs.
 from pathlib import Path
 from benchopt import BaseSolver, safe_import_context
 
@@ -11,21 +11,26 @@ with safe_import_context() as import_ctx:
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     import deepinv as dinv
     from custom_utils import CauchyFidelity
-    from benchmark_utils.configs import get_config
+    from benchmark_utils.configs import get_config, solver_params
+    from benchmark_utils.overrides import resolve_params, OverridableSolverMixin
+
+OVERRIDABLE = ['stepsize', 'beta', 'sigma_factor', 'lambda_reg']
 
 
-class Solver(BaseSolver):
+class Solver(OverridableSolverMixin, BaseSolver):
     name = "GS-GD-Backtracking"
     sampling_strategy = "callback"
+    parameters = {k: [None] for k in OVERRIDABLE}
 
-    def skip(self, A, y, noise_value, noise_type, config, recon_tag):
+    def skip(self, A, y, x_init, noise_value, noise_type, config, recon_tag):
         if self.name not in get_config(config)["solvers"]:
             return True, f"{self.name} not used in config '{config}'"
         return False, None
 
-    def set_objective(self, A, y, noise_value, noise_type, config, recon_tag):
+    def set_objective(self, A, y, x_init, noise_value, noise_type, config, recon_tag):
         self.physics = A
         self.y = y
+        self.x_init = x_init
         self.noise_value = noise_value
         self.noise_type = noise_type
         self.config = config
@@ -36,20 +41,23 @@ class Solver(BaseSolver):
         self.denoiser = dinv.models.GSDRUNet(pretrained="download").to(self.device)
 
     def run(self, callback):
-        p = get_config(self.config)["gs_gd"]
-        stepsize_init = p["stepsize"]     
-        beta = p["beta"]                 
+        # benchopt reuses the solver object: reset the state of the previous problem.
+        self.x_prev = None
+        self.converged = False
+        p = resolve_params(solver_params(self.config, "gs_gd", self.noise_value), self, OVERRIDABLE)
+        stepsize_init = p["stepsize"]
+        beta = p["beta"]
         sigma_denoiser = self.noise_value * p["sigma_factor"]
         lambda_reg = p["lambda_reg"]
         tol = p["tol"]
 
-        self.x = self.physics.A_adjoint(self.y).detach()
+        self.x = self.x_init.clone().detach()
 
         def eval_objective(x_val):
             f_val = self.data_fidelity(x_val, self.y, self.physics)
             g_val = self.denoiser.potential(x_val, sigma_denoiser)
             return f_val + lambda_reg * g_val
-        
+
         stepsize = stepsize_init
 
         while callback():
@@ -77,7 +85,12 @@ class Solver(BaseSolver):
             self.x_prev = self.x_prev.detach()
 
             if torch.norm(self.x - self.x_prev) / (torch.norm(self.x_prev) + 1e-8) < tol:
+                self.converged = True
                 break
+
+        # One more call, so that benchopt records the final iterate.
+        if self.converged:
+            callback()
 
         _save_reconstruction(self)
 
@@ -87,6 +100,7 @@ class Solver(BaseSolver):
         return dict(
             x=x.detach().clone() if x is not None else None,
             x_prev=x_prev.detach().clone() if x_prev is not None else None,
+            converged=int(getattr(self, 'converged', False)),
         )
 
 

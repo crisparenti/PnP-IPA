@@ -9,39 +9,47 @@ with safe_import_context() as import_ctx:
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     import deepinv as dinv
     from custom_utils import RelaxedHuraultProxDenoiser
-    from benchmark_utils.configs import get_config
+    from benchmark_utils.configs import get_config, solver_params
+    from benchmark_utils.overrides import resolve_params, OverridableSolverMixin
+
+OVERRIDABLE = ['lamb', 'alpha', 'sigma_factor', 'gamma_relax']
 
 
-class Solver(BaseSolver):
+class Solver(OverridableSolverMixin, BaseSolver):
     name = "alpha-PnP"
     sampling_strategy = "callback"
+    parameters = {k: [None] for k in OVERRIDABLE}
 
-    def skip(self, A, y, noise_value, noise_type, config):
+    def skip(self, A, y, x_init, noise_value, noise_type, config):
         if self.name not in get_config(config)["solvers"]:
             return True, f"{self.name} not used in config '{config}'"
         return False, None
 
-    def set_objective(self, A, y, noise_value, noise_type, config):
+    def set_objective(self, A, y, x_init, noise_value, noise_type, config):
         self.physics = A
         self.y = y
+        self.x_init = x_init
         self.noise_value = noise_value
         self.noise_type = noise_type
         self.config = config
         self.device = self.y.device
 
-        p = get_config(config)["alpha_pnp"]
+        p = resolve_params(solver_params(config, "alpha_pnp", noise_value), self, OVERRIDABLE)
         self.denoiser = RelaxedHuraultProxDenoiser(
             gamma_relax=p["gamma_relax"], device=self.device
         )
 
     def run(self, callback):
-        p = get_config(self.config)["alpha_pnp"]
+        # benchopt reuses the solver object: reset the state of the previous problem.
+        self.x_prev = None
+        self.converged = False
+        p = resolve_params(solver_params(self.config, "alpha_pnp", self.noise_value), self, OVERRIDABLE)
         lamb_val = p["lamb"]
         alpha_val = p["alpha"]
         sigma_den = p["sigma_factor"] * self.noise_value
         tol = p["tol"]
 
-        self.x = self.physics.A_adjoint(self.y)
+        self.x = self.x_init.clone()
         y_var = self.x.clone()
 
         with torch.no_grad():
@@ -55,7 +63,12 @@ class Solver(BaseSolver):
                 y_var = (1 - alpha_val) * y_var + alpha_val * self.x
 
                 if torch.norm(self.x - self.x_prev) / (torch.norm(self.x_prev) + 1e-8) < tol:
+                    self.converged = True
                     break
+
+        # One more call, so that benchopt records the final iterate.
+        if self.converged:
+            callback()
 
     def get_result(self):
         x = getattr(self, 'x', self.y)
@@ -63,5 +76,6 @@ class Solver(BaseSolver):
         return dict(
             x=x.detach().clone() if x is not None else None,
             x_prev=x_prev.detach().clone() if x_prev is not None else None,
+            converged=int(getattr(self, 'converged', False)),
         )
 

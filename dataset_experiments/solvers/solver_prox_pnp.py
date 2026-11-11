@@ -1,5 +1,5 @@
 # Prox-PnP solver (proximal Plug-and-Play, gradient step + proximal denoiser).
-# Availabe for every config.
+# Available for every config.
 from pathlib import Path
 from benchopt import BaseSolver, safe_import_context
 
@@ -9,21 +9,26 @@ with safe_import_context() as import_ctx:
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     import deepinv as dinv
     from custom_utils import HuraultProxDenoiser, CauchyFidelity
-    from benchmark_utils.configs import get_config
+    from benchmark_utils.configs import get_config, solver_params, lipschitz_fdata
+    from benchmark_utils.overrides import resolve_params, OverridableSolverMixin
+
+OVERRIDABLE = ["stepsize", "stepsize_factor", "noise_factor"]
 
 
-class Solver(BaseSolver):
+class Solver(OverridableSolverMixin, BaseSolver):
     name = "Prox-PnP"
     sampling_strategy = "callback"
+    parameters = {k: [None] for k in OVERRIDABLE}
 
-    def skip(self, A, y, noise_value, noise_type, config):
+    def skip(self, A, y, x_init, noise_value, noise_type, config):
         if self.name not in get_config(config)["solvers"]:
             return True, f"{self.name} not used in config '{config}'"
         return False, None
 
-    def set_objective(self, A, y, noise_value, noise_type, config):
+    def set_objective(self, A, y, x_init, noise_value, noise_type, config):
         self.physics = A
         self.y = y
+        self.x_init = x_init
         self.noise_value = noise_value
         self.noise_type = noise_type
         self.config = config
@@ -37,12 +42,18 @@ class Solver(BaseSolver):
         self.prox_denoiser = HuraultProxDenoiser(device=self.device)
 
     def run(self, callback):
-        p = get_config(self.config)["prox_pnp"]
-        stepsize = p["stepsize"]
-        g_param = self.noise_value * p["noise_factor"]
+        # benchopt reuses the solver object: reset the state of the previous problem.
+        self.x_prev = None
+        self.converged = False
+        p = resolve_params(solver_params(self.config, "prox_pnp", self.noise_value), self, OVERRIDABLE)
+        if self.stepsize is None and "stepsize_factor" in p:
+            stepsize = p["stepsize_factor"] / lipschitz_fdata(self.noise_type, self.noise_value)
+        else:
+            stepsize = p["stepsize"]
+        g_param = max(self.noise_value * p["noise_factor"], p.get("sigma_min", 0.0))
         tol = p["tol"]
 
-        self.x = self.physics.A_adjoint(self.y) 
+        self.x = self.x_init.clone()
 
         with torch.no_grad():
             while callback():
@@ -52,7 +63,12 @@ class Solver(BaseSolver):
                 self.x = self.prox_denoiser(z, g_param)
 
                 if torch.norm(self.x - self.x_prev) / (torch.norm(self.x_prev) + 1e-8) < tol:
+                    self.converged = True
                     break
+
+        # One more call, so that benchopt records the final iterate.
+        if self.converged:
+            callback()
 
     def get_result(self):
         x = getattr(self, 'x', self.y)
@@ -60,5 +76,5 @@ class Solver(BaseSolver):
         return dict(
             x=x.detach().clone() if x is not None else None,
             x_prev=x_prev.detach().clone() if x_prev is not None else None,
+            converged=int(getattr(self, 'converged', False)),
         )
-

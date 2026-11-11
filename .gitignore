@@ -17,3 +17,13 @@ outputs/
 # Generated experiment artifacts
 reconstructions/
 ckpts/
+
+# Image splits downloaded by dataset_experiments/datasets/prepare_datasets.py
+dataset_experiments/datasets/CBSD68/
+dataset_experiments/datasets/BSD32_val/
+
+# Logs of run_queue.sh
+queue_logs/
+
+# Output of lipschitz_check/check_lipschitz.py
+dataset_experiments/lipschitz_check/results/

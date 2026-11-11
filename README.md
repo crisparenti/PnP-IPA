@@ -12,14 +12,14 @@ stationary point (in the Kurdyka–Łojasiewicz framework) with no constraint on
 the regularization parameter and without requiring a convex data-fidelity term.
 
 The repository contains two self-contained [benchopt](https://benchopt.github.io/)
-benchmarks for image deblurring:
+benchmarks for image deblurring and super-resolution:
 
 - **[`single_image_experiments/`](single_image_experiments/README.md)** — one test
   image per configuration; saves the reconstructed images (used for the paper figures).
-- **[`dataset_experiments/`](dataset_experiments/README.md)** — the full CBSD10 dataset
-  over all 8 Levin09 blur kernels; aggregates the metrics (used for the paper tables).
+- **[`dataset_experiments/`](dataset_experiments/README.md)** — CBSD68 over all the
+  blur kernels of the task; aggregates the metrics (used for the paper tables).
 
-Both compare PnP-IPA against Prox-PnP, relaxed/alpha Prox-PnP, DPIR and a
+Both compare PnP-IPA against Prox-PnP, relaxed/alpha Prox-PnP, DPIR, DiffPIR and a
 Gradient-Step RED baseline, under Gaussian and (nonconvex) Cauchy noise.
 
 ## Installation
@@ -29,25 +29,25 @@ pip install -r requirements.txt
 ```
 
 For GPU support, install the CUDA build of PyTorch first (see the note at the top
-of [`requirements.txt`](requirements.txt)). The Prox-DRUNet denoiser weights are
-downloaded automatically from DeepInverse on the first run.
+of [`requirements.txt`](requirements.txt)). The pretrained weights are downloaded
+automatically on the first run, or in advance with `python download_weights.py`.
 
 ## Usage
 
 Each benchmark is run through its own launcher; a single `--config`
-(`gaussian_low`, `gaussian_high`, `cauchy`) selects noise type and level. From
-either folder:
+(`gaussian_low`, `gaussian_high`, `cauchy`, `sr_low`, `sr_high`) selects the task,
+the noise type and the noise level. From either folder:
 
 ```bash
 python run.py --noise-type gaussian --noise-level high
 python run.py --noise-type cauchy
 ```
 
-See each folder's `README.md` for details and for the analysis notebooks that
-reproduce the paper figures and tables.
+See each folder's `README.md` for details. `run_queue.sh` runs a list of
+experiments one after the other.
 
 ## Acknowledgments
 
-The experiments build on the [DeepInverse](https://deepinv.github.io/) library, 
-on the [benchopt](https://benchopt.github.io/), and on the Gradient-Step / Prox-DRUNet 
+The experiments build on the [DeepInverse](https://deepinv.github.io/) library,
+on [benchopt](https://benchopt.github.io/), and on the Gradient-Step / Prox-DRUNet
 denoiser of Hurault et al. ([Prox-PnP](https://github.com/samuro95/Prox-PnP)).
